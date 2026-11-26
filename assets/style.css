@@ -1,0 +1,66 @@
+:root { --azul: #1a237e; }
+
+.block-container { max-width: 1250px; padding-top: 1.4rem; }
+
+/* ---------- Login ---------- */
+.login-card {
+    background: #ffffff;
+    border: 1px solid #e3e6ef;
+    border-top: 5px solid var(--azul);
+    border-radius: 12px;
+    padding: 2rem 2rem 1.4rem 2rem;
+    box-shadow: 0 6px 22px rgba(26, 35, 126, .10);
+    text-align: center;
+    margin-top: 3rem;
+}
+.login-inst {
+    color: var(--azul);
+    font-weight: 700;
+    font-size: 1.02rem;
+    line-height: 1.45;
+    margin: .8rem 0 .2rem 0;
+}
+.login-sub {
+    color: var(--azul);
+    font-weight: 600;
+    font-size: .95rem;
+    letter-spacing: .4px;
+    margin-bottom: 1.1rem;
+}
+.login-card img { margin: 0 auto; display: block; }
+
+/* ---------- Encabezado ---------- */
+.app-header {
+    display: flex; align-items: center; gap: 1rem;
+    border-bottom: 3px solid var(--azul);
+    padding-bottom: .7rem; margin-bottom: 1.2rem;
+}
+.app-header-txt h1 {
+    color: var(--azul); font-size: 1.32rem; font-weight: 800;
+    margin: 0; letter-spacing: .5px;
+}
+.app-header-txt p { color: #444; font-size: 1rem; margin: .15rem 0 0 0; }
+
+/* ---------- Sidebar ---------- */
+section[data-testid="stSidebar"] { background: #f6f7fb; }
+.sidebar-titulo {
+    color: var(--azul); font-weight: 800; font-size: 1.05rem;
+    letter-spacing: 1px; margin: .6rem 0 .4rem 0;
+}
+
+/* ---------- Métricas y bloques ---------- */
+div[data-testid="stMetric"] {
+    background: #f5f7fb; border-left: 5px solid var(--azul);
+    border-radius: 8px; padding: 12px 16px;
+}
+.seccion-titulo {
+    color: var(--azul); font-weight: 700; font-size: 1.05rem;
+    border-left: 4px solid var(--azul); padding-left: .6rem;
+    margin: 1.4rem 0 .7rem 0;
+}
+.nota-tecnica {
+    background: #fff8e1; border-left: 4px solid #f9a825;
+    padding: .7rem .9rem; border-radius: 6px; font-size: .88rem; color: #5d4037;
+}
+.stTabs [data-baseweb="tab"] { font-weight: 600; }
+div[data-testid="stDataFrame"] { border: 1px solid #e3e6ef; border-radius: 8px; }

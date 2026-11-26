@@ -1,0 +1,11 @@
+streamlit>=1.38
+pandas>=2.2
+numpy>=1.26
+scipy>=1.13
+plotly>=5.22
+openpyxl>=3.1
+XlsxWriter>=3.2
+fpdf2>=2.7
+python-dotenv>=1.0
+bcrypt>=4.1
+pytest>=8.0

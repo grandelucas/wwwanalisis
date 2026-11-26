@@ -1,0 +1,27 @@
+{
+  "examen": {
+    "puntaje_maximo": 407.9,
+    "preguntas": 100
+  },
+  "umbrales": {
+    "tau_pts": 4.0,
+    "salto_sub_pts": 45.0,
+    "salto_baj_pts": 30.0,
+    "rel_sub_pct": 60.0,
+    "rel_baj_pct": 50.0,
+    "percentil_salto": 95,
+    "piso_atipico_pts": 20.0
+  },
+  "reglas": {
+    "usar_floor_institucional": true,
+    "usar_salto_atipico": true,
+    "decimales_empate": 3
+  },
+  "institucion": {
+    "universidad": "Universidad Nacional de Trujillo",
+    "dependencia": "AREA DE PROCESAMIENTO DE DATOS",
+    "titulo": "Análisis de datos Sumativos CEPUNT",
+    "logo": "GRIFO.png",
+    "color_primario": "#1a237e"
+  }
+}
