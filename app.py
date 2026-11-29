@@ -1,9 +1,16 @@
 """
 ================================================================================
- SISTEMA WEB "ANÁLISIS DE SUMATIVOS"  ·  CEPUNT - UNT
+ SISTEMA WEB "ANÁLISIS DE PUNTAJES DE SUMATIVOS"  ·  CEPUNT - UNT
  Universidad Nacional de Trujillo · Área de Procesamiento de Datos
 --------------------------------------------------------------------------------
- Aplicación principal (Streamlit).
+ Versión 2.3
+
+ CAMBIO INSTITUCIONAL DE ESTA VERSIÓN:
+   Los reportes de EMPATES ahora incluyen también los empates que ocurren
+   DENTRO DE LA MISMA CARRERA, además de los empates entre carreras distintas.
+   Ambos casos son relevantes para la adjudicación de vacantes; el empate
+   intra-carrera es incluso más crítico porque los postulantes compiten por
+   el mismo cupo. Se agrega la columna "Tipo de empate" y su filtro.
 
  Ejecutar:
      cd /d C:\\ANALISIS_CEPUNT
@@ -43,7 +50,7 @@ if _RUTA_CSS.exists():
     st.markdown(f"<style>{_RUTA_CSS.read_text(encoding='utf-8')}</style>",
                 unsafe_allow_html=True)
 
-# CSS específico del encabezado: evita que el logo se recorte
+# CSS del encabezado: evita que el logo institucional se recorte
 st.markdown(
     """
     <style>
@@ -80,6 +87,10 @@ OPCIONES = [
 COLS_ID = carga.COLS_ID
 ARCHIVOS = [("s1", "Sumativo I"), ("s2", "Sumativo II"), ("s3", "Sumativo III")]
 
+# Etiquetas de tipo de empate (compatibles con estadistica.py v2.3)
+EMP_DIFERENTES = getattr(est, "EMP_DIFERENTES", "Entre diferentes carreras")
+EMP_MISMA = getattr(est, "EMP_MISMA", "Dentro de la misma carrera")
+
 
 # ============================================================== utilidades UI
 def titulo_seccion(texto: str) -> None:
@@ -93,7 +104,7 @@ def nota_tecnica(texto: str) -> None:
 def tabla(df: pd.DataFrame, alto: int = 430, key: str | None = None) -> None:
     """
     Tabla interactiva: Streamlit permite ordenar ASC/DESC haciendo clic en
-    cualquier encabezado, además de redimensionar y buscar dentro del grid.
+    cualquier encabezado, además de redimensionar columnas.
     """
     if df is None or df.empty:
         st.info("Sin registros para mostrar.")
@@ -148,6 +159,103 @@ def boton_excel(hojas: dict, params: dict, nombre: str, key: str) -> None:
         key=key, use_container_width=True)
 
 
+# ============================================================== EMPATES (v2.3)
+def conteo_empates(emp: pd.DataFrame) -> dict:
+    """
+    Resumen del reporte de empates. Usa est.resumen_empates si existe;
+    si no, lo calcula localmente (compatibilidad hacia atrás).
+    """
+    if hasattr(est, "resumen_empates"):
+        try:
+            return est.resumen_empates(emp)
+        except Exception:                                        # noqa: BLE001
+            pass
+
+    if emp is None or emp.empty:
+        return {"total": 0, "entre_carreras": 0, "misma_carrera": 0,
+                "grupos": 0, "puntajes_distintos": 0}
+
+    if "Tipo de empate" in emp.columns:
+        entre = int((emp["Tipo de empate"] == EMP_DIFERENTES).sum())
+        misma = int((emp["Tipo de empate"] == EMP_MISMA).sum())
+    else:
+        entre, misma = 0, 0
+    p = pd.to_numeric(emp["puntaje"], errors="coerce").round(3)
+    return {"total": int(len(emp)), "entre_carreras": entre,
+            "misma_carrera": misma, "grupos": int(p.nunique()),
+            "puntajes_distintos": int(p.nunique())}
+
+
+def caption_empates(emp: pd.DataFrame) -> None:
+    """Muestra el desglose de empates por tipo."""
+    r = conteo_empates(emp)
+    st.caption(
+        f"**{r['total']} registros empatados** · comparación con parte entera y decimal · "
+        f"{r['entre_carreras']} entre diferentes carreras · "
+        f"{r['misma_carrera']} dentro de la misma carrera · "
+        f"{r['grupos']} puntajes distintos con empate"
+    )
+    if r["misma_carrera"]:
+        st.markdown(
+            '<div class="nota-tecnica">Se detectaron <b>'
+            f'{r["misma_carrera"]} registros</b> empatados <b>dentro de la misma '
+            'carrera</b>. Estos casos son especialmente relevantes porque los '
+            'postulantes compiten exactamente por el mismo cupo.</div>',
+            unsafe_allow_html=True)
+
+
+def bloque_empates(df_fuente: pd.DataFrame, etiqueta_romana: str,
+                   pref_key: str, alto: int = 320) -> pd.DataFrame:
+    """
+    Bloque completo de empates: título, conteo, filtro por tipo y tabla.
+    Devuelve la tabla de empates generada (para exportación).
+    """
+    titulo_seccion(f"EMPATES EN PUNTAJE SUMATIVO {etiqueta_romana} (Todas las carreras)")
+    emp = est.empates(df_fuente)
+
+    if emp is None or emp.empty:
+        st.success("No se registran empates de puntaje en este sumativo.")
+        return emp if emp is not None else pd.DataFrame()
+
+    caption_empates(emp)
+
+    # Filtro por tipo de empate y por escuela
+    if "Tipo de empate" in emp.columns:
+        c1, c2 = st.columns([1.4, 1])
+        with c1:
+            tipos = st.multiselect(
+                "Filtrar por tipo de empate",
+                [EMP_DIFERENTES, EMP_MISMA],
+                key=f"{pref_key}_tipo")
+        with c2:
+            escs = st.multiselect(
+                "Escuela", sorted(emp["escuela"].astype(str).unique()),
+                key=f"{pref_key}_esc")
+        vista = emp
+        if tipos:
+            vista = vista[vista["Tipo de empate"].isin(tipos)]
+        if escs:
+            vista = vista[vista["escuela"].astype(str).isin(escs)]
+        st.caption(f"{len(vista)} de {len(emp)} registros de empate mostrados")
+        tabla(vista, alto, key=f"{pref_key}_tabla")
+    else:
+        tabla(emp, alto, key=f"{pref_key}_tabla")
+
+    return emp
+
+
+def hojas_empates(emp: pd.DataFrame, etiqueta_romana: str) -> dict:
+    """Hojas de Excel relacionadas con empates, separadas por tipo."""
+    if emp is None or emp.empty:
+        return {f"Empates S-{etiqueta_romana}": pd.DataFrame()}
+
+    hojas = {f"Empates S-{etiqueta_romana}": emp}
+    if "Tipo de empate" in emp.columns:
+        hojas["Empates misma carrera"] = emp[emp["Tipo de empate"] == EMP_MISMA]
+        hojas["Empates entre carreras"] = emp[emp["Tipo de empate"] == EMP_DIFERENTES]
+    return hojas
+
+
 # ============================================================== sesión / datos
 def guardar(clave: str, df: pd.DataFrame, rep: dict) -> None:
     st.session_state[f"df_{clave}"] = df
@@ -164,7 +272,7 @@ def cargados() -> dict[str, pd.DataFrame]:
             if st.session_state.get(f"df_{k}") is not None}
 
 
-def widget_carga(etiqueta: str, clave: str, permitir_demo: bool = True):
+def widget_carga(etiqueta: str, clave: str):
     """Uploader + validación inmediata + persistencia en session_state."""
     archivo = st.file_uploader(f"Cargar Resultados {etiqueta}",
                                type=["xlsx"], key=f"up_{clave}")
@@ -206,11 +314,24 @@ def panel_demo() -> None:
             for clave, _ in ARCHIVOS:
                 st.session_state.pop(f"df_{clave}", None)
                 st.session_state.pop(f"rep_{clave}", None)
+            st.session_state.pop("pdf_eg", None)
             st.rerun()
 
 
+def panel_plantillas() -> None:
+    """Descarga de plantillas, siempre disponible."""
+    with st.sidebar.expander("📥 Plantillas de ejemplo", expanded=False):
+        for clave, etiqueta in carga.ETIQUETAS.items():
+            st.download_button(
+                f"Plantilla {etiqueta}",
+                carga.plantilla(etiqueta),
+                f"plantilla_{clave}.xlsx",
+                key=f"pl_side_{clave}",
+                use_container_width=True)
+
+
 def panel_parametros() -> dict:
-    """Umbrales editables en pantalla, con recálculo inmediato (calibración viva)."""
+    """Umbrales editables en pantalla, con recálculo inmediato."""
     with st.sidebar.expander("⚙️ Parámetros de clasificación", expanded=False):
         st.caption(f"Escala común: 0 – {MAX_PJE} pts · {N_PREGUNTAS} preguntas")
         params = {
@@ -277,21 +398,17 @@ def vista_sumativo_i(params: dict) -> None:
     vista = filtros(df, None, "v1")
     tabla(vista, 460, key="t_s1")
 
-    titulo_seccion("EMPATES EN PUNTAJE SUMATIVO I (Diferentes carreras)")
-    emp = est.empates(df)
-    if emp.empty:
-        st.success("No se registran empates entre postulantes de diferentes carreras.")
-    else:
-        st.caption(f"{len(emp)} registros empatados · comparación con parte entera y decimal")
-        tabla(emp, 300, key="e_s1")
+    # ---------------- EMPATES: todas las carreras ----------------
+    emp = bloque_empates(df, "I", "emp_s1")
 
     if len(rep["alertas"]):
         with st.expander(f"⚠️ Alertas de calidad de datos ({len(rep['alertas'])})"):
             tabla(rep["alertas"], 260, key="a_s1")
 
-    boton_excel({"Detalle": df, "Empates": emp, "Alertas": rep["alertas"],
-                 "Calidad": carga.resumen_calidad([rep])},
-                params, "sumativo_I.xlsx", "x_s1")
+    hojas = {"Detalle": df, "Alertas": rep["alertas"],
+             "Calidad": carga.resumen_calidad([rep])}
+    hojas.update(hojas_empates(emp, "I"))
+    boton_excel(hojas, params, "sumativo_I.xlsx", "x_s1")
 
 
 # ============================================================== VISTAS 2 y 3
@@ -323,7 +440,7 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
     d2, r2 = obtener("Sumativo II")
     d3, r3 = obtener("Sumativo III") if tres else (None, None)
 
-    # ---------------- emparejamiento y clasificación
+    # ---------------- emparejamiento y clasificación ----------------
     if tres:
         marco, nop12, nop23 = carga.consolidar_tres(d1, d2, d3)
         anal = est.analizar_transicion(marco, "S-2", "S-3", params)
@@ -355,7 +472,7 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
     col_crit = f"Criterio{suf}"
     corte = anal.attrs["corte_atipico"]
 
-    # ---------------- KPIs y distribución
+    # ---------------- KPIs y distribución ----------------
     k = st.columns(5)
     for i, categoria in enumerate(est.CATEGORIAS):
         k[i].metric(categoria.replace(" en forma ", " "),
@@ -371,7 +488,7 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
         f"corte de atipicidad R4 = <b>{corte:.2f} pts</b>. "
         "Modifique los parámetros en la barra lateral para recalcular al instante.")
 
-    # ---------------- tabla principal
+    # ---------------- tabla principal ----------------
     titulo_seccion(f"Análisis de puntajes ({eb} y {en})")
     vista = filtros(anal, col_cat, "vc3" if tres else "vc2")
     orden = (COLS_ID + cols_pje +
@@ -379,7 +496,7 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
     tabla(vista[[c for c in orden if c in vista.columns]], 480,
           key="t_c3" if tres else "t_c2")
 
-    # ---------------- trayectoria individual
+    # ---------------- trayectoria individual ----------------
     with st.expander("👤 Trayectoria individual del postulante"):
         opciones = vista["nombre"].tolist()
         if opciones:
@@ -396,24 +513,16 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
                 st.markdown(f"**Categoría:** {fila[col_cat]}")
                 st.markdown(f"**Regla aplicada:** {fila[col_regla]}")
                 st.markdown(f"**Criterio:** {fila[col_crit]}")
-                st.markdown(f"**Δ puntos:** {fila[col_delta]} · "
-                            f"**Δ %:** {fila[col_rel]}")
+                st.markdown(f"**Δ puntos:** {fila[col_delta]} · **Δ %:** {fila[col_rel]}")
                 if str(fila.get("Alerta", "")).strip():
                     st.warning(fila["Alerta"])
         else:
             st.info("No hay postulantes con los filtros actuales.")
 
-    # ---------------- empates
-    titulo_seccion(f"EMPATES EN PUNTAJE SUMATIVO {emp_et} (Diferentes carreras)")
-    emp = est.empates(emp_src)
-    if emp.empty:
-        st.success("No se registran empates entre postulantes de diferentes carreras.")
-    else:
-        st.caption(f"{len(emp)} registros · igualdad con parte entera y decimal "
-                   "entre escuelas distintas")
-        tabla(emp, 300, key="e_c3" if tres else "e_c2")
+    # ---------------- EMPATES: todas las carreras ----------------
+    emp = bloque_empates(emp_src, emp_et, "emp_c3" if tres else "emp_c2")
 
-    # ---------------- disparados
+    # ---------------- disparados ----------------
     disp = est.disparados(anal, col_cat, col_delta, col_regla)
     titulo_seccion(f"Postulantes que subieron en forma desproporcionada ({eb} → {en})")
     if disp.empty:
@@ -429,7 +538,7 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
         tabla(disp[[c for c in cols_disp if c in disp.columns]], 330,
               key="d_c3" if tres else "d_c2")
 
-    # ---------------- chi cuadrado
+    # ---------------- chi cuadrado ----------------
     chi = est.prueba_chi2(anal, col_cat, "escuela")
     if chi:
         with st.expander("🧪 Prueba de independencia χ² (categoría × escuela)"):
@@ -444,7 +553,7 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
                            "esperada < 5: interprete el p-valor con cautela.")
             st.dataframe(chi["tabla"], use_container_width=True)
 
-    # ---------------- alertas y no emparejados
+    # ---------------- alertas y no emparejados ----------------
     ca, cn = st.columns(2)
     with ca:
         with st.expander(f"⚠️ Alertas de calidad ({len(alertas)})"):
@@ -453,16 +562,16 @@ def vista_comparativa(params: dict, tres: bool = False) -> None:
         with st.expander(f"🔗 No emparejados ({len(no_pares)})"):
             tabla(no_pares, 250, key="np_c")
 
-    # ---------------- exportación
+    # ---------------- exportación ----------------
     hojas = {
         "Detalle": anal,
         "Resumen": resumen,
-        f"Empates S-{emp_et}": emp,
         "Disparados": disp,
         "Alertas": alertas,
         "No emparejados": no_pares,
         "Calidad": calidad,
     }
+    hojas.update(hojas_empates(emp, emp_et))
     if anal_aux is not None:
         hojas["Analisis S1-S2"] = anal_aux
         hojas["Resumen S1-S2"] = est.resumen_categorias(
@@ -591,6 +700,42 @@ def vista_estadistica_general(params: dict) -> None:
         hojas["No emparejados"] = pd.concat(no_pares_total,
                                             ignore_index=True).drop_duplicates()
 
+    # ---------------------------------------------------- Panorama de empates
+    titulo_seccion("Panorama de empates por sumativo (todas las carreras)")
+    filas_emp = []
+    for clave, etiqueta in ARCHIVOS:
+        dfx = st.session_state.get(f"df_{clave}")
+        if dfx is None:
+            continue
+        romana = {"s1": "I", "s2": "II", "s3": "III"}[clave]
+        ex = est.empates(dfx)
+        r = conteo_empates(ex)
+        filas_emp.append({
+            "Sumativo": etiqueta,
+            "Registros empatados": r["total"],
+            "Entre diferentes carreras": r["entre_carreras"],
+            "Dentro de la misma carrera": r["misma_carrera"],
+            "Puntajes con empate": r["grupos"],
+        })
+        hojas.update(hojas_empates(ex, romana))
+
+    if filas_emp:
+        tabla_emp = pd.DataFrame(filas_emp)
+        tabla(tabla_emp, 200, key="eg_res_emp")
+        hojas["Resumen empates"] = tabla_emp
+        total_misma = int(tabla_emp["Dentro de la misma carrera"].sum())
+        if total_misma:
+            nota_tecnica(
+                f"En el conjunto de los sumativos cargados hay <b>{total_misma} "
+                "registros</b> empatados <b>dentro de la misma carrera</b>. "
+                "Estos casos requieren atención prioritaria en la adjudicación "
+                "de vacantes, porque los postulantes compiten por el mismo cupo.")
+        resumen_txt["Empates"] = (
+            f"Total de registros empatados: {int(tabla_emp['Registros empatados'].sum())}; "
+            f"dentro de la misma carrera: {total_misma}.")
+    else:
+        st.info("No hay archivos cargados para el panorama de empates.")
+
     # ---------------------------------------------------- complementos de rigor
     disponibles = {et: st.session_state[f"df_{cl}"] for cl, et in ARCHIVOS
                    if st.session_state.get(f"df_{cl}") is not None}
@@ -675,13 +820,13 @@ def vista_estadistica_general(params: dict) -> None:
 def encabezado() -> None:
     """
     Encabezado institucional.
-
-    CORRECCIÓN: el logo ya NO se dibuja en una columna angosta (que lo recortaba).
-    Se usa un contenedor de ancho fijo en píxeles y use_container_width=True,
-    de modo que la imagen escala completa, sin cortes ni deformación.
+    El logo se dibuja en un contenedor de ancho fijo para que no se recorte.
     """
     logo = ruta_logo()
-    c_img, c_txt = st.columns([1, 9], vertical_alignment="center")
+    try:
+        c_img, c_txt = st.columns([1, 9], vertical_alignment="center")
+    except TypeError:
+        c_img, c_txt = st.columns([1, 9])
 
     with c_img:
         if logo.exists():
@@ -712,6 +857,7 @@ def main() -> None:
                           key="opcion_menu")
         st.markdown("---")
         params = panel_parametros()
+        panel_plantillas()
         panel_demo()
         st.markdown("---")
         st.caption(f"👤 {sesion['nombre']}")
