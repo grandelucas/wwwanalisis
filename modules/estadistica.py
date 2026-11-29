@@ -1,14 +1,19 @@
 """
 ================================================================================
  MODULO ESTADISTICO
- Sistema "Analisis de Sumativos" - CEPUNT / UNT
+ Sistema "Analisis de Puntajes de Sumativos" - CEPUNT / UNT
  Area de Procesamiento de Datos
 --------------------------------------------------------------------------------
- Version 2.2 (limpia)
+ Version 2.3
 
- Corrige el TypeError:
-   "value" parameter must be a scalar, dict or Series, but you passed a ndarray
- eliminando por completo el uso de Series.fillna(ndarray).
+ CAMBIO INSTITUCIONAL DE ESTA VERSION:
+   La funcion empates() ahora reporta TODOS los empates de puntaje:
+     * Empates entre DIFERENTES carreras.
+     * Empates dentro de la MISMA carrera.  <-- ANTES SE OCULTABAN
+   Ambos casos son relevantes para la adjudicacion de vacantes. El empate
+   intra-carrera es incluso mas critico, porque los postulantes compiten
+   exactamente por el mismo cupo.
+   Se agrega la columna "Tipo de empate" para distinguir cada situacion.
 
  Modelo jerarquico R0..R5 sobre el PUNTAJE FINAL (escala comun 0 - 407.9):
    R0  floor(P_base) == floor(P_nuevo)                  -> Mantuvo su puntaje
@@ -54,6 +59,10 @@ CRITERIOS = {
     "R5": "R5 - Cambio mesurado",
 }
 
+# Etiquetas de la columna "Tipo de empate"
+EMP_DIFERENTES = "Entre diferentes carreras"
+EMP_MISMA = "Dentro de la misma carrera"
+
 
 # ============================================================ utilidades
 def _serie(valores, indice) -> pd.Series:
@@ -95,7 +104,7 @@ def clasificar(df: pd.DataFrame, col_base: str, col_nueva: str,
     Pn = pd.to_numeric(out[col_nueva], errors="coerce")
     d = Pn - Pb
 
-    # ---------- cambio relativo (SIN fillna con ndarray) ----------
+    # ---------- cambio relativo (sin fillna con ndarray) ----------
     denominador = Pb.where(Pb != 0)
     rel = d / denominador * 100.0
     rel = rel.mask((Pb == 0) & (Pn > 0), np.inf)
@@ -189,8 +198,8 @@ def clasificar(df: pd.DataFrame, col_base: str, col_nueva: str,
     excede = excede.fillna("").astype(str).str.strip()
 
     partes = []
-    for a, b in zip(previa.tolist(), excede.tolist()):
-        trozos = [t for t in (a, b) if t]
+    for a, b_ in zip(previa.tolist(), excede.tolist()):
+        trozos = [t for t in (a, b_) if t]
         partes.append(" | ".join(trozos))
     out["Alerta"] = pd.Series(partes, index=idx, dtype=object)
 
@@ -209,26 +218,94 @@ def analizar_transicion(pares: pd.DataFrame, et_base: str, et_nuevo: str,
                       sufijo=sufijo, params=params)
 
 
-# ============================================================ empates
+# ============================================================ EMPATES
 def empates(df: pd.DataFrame, decimales: int | None = None) -> pd.DataFrame:
-    """Empates con parte entera y decimal, entre DIFERENTES escuelas."""
+    """
+    Detecta TODOS los empates de puntaje, con parte entera y decimal.
+
+    CORRECCION INSTITUCIONAL (v2.3):
+      Se reportan tanto los empates entre DIFERENTES carreras como los
+      empates dentro de la MISMA carrera. Antes estos ultimos se ocultaban,
+      lo cual era incorrecto: dos postulantes de la misma carrera con igual
+      puntaje compiten por el mismo cupo y el empate debe conocerse.
+
+    Agrega la columna 'Tipo de empate' con dos valores posibles:
+      * 'Entre diferentes carreras'
+      * 'Dentro de la misma carrera'
+
+    Orden: puntaje descendente, luego escuela ascendente.
+    """
     if decimales is None:
         decimales = REGLAS["decimales_empate"]
+
+    cols_salida = list(df.columns) + ["Tipo de empate"]
+
+    if df is None or df.empty or "puntaje" not in df.columns:
+        return pd.DataFrame(columns=cols_salida)
 
     d = df.copy()
     d["_p"] = pd.to_numeric(d["puntaje"], errors="coerce").round(decimales)
     d = d.dropna(subset=["_p"])
     if d.empty:
-        return pd.DataFrame(columns=df.columns)
+        return pd.DataFrame(columns=cols_salida)
 
-    g = d.groupby("_p").filter(
-        lambda x: len(x) > 1 and x["escuela"].nunique() > 1)
+    grupos = d.groupby("_p")
+
+    # Se conservan TODOS los grupos con mas de un postulante.
+    # YA NO se filtra por numero de escuelas distintas.
+    g = grupos.filter(lambda x: len(x) > 1)
     if g.empty:
-        return pd.DataFrame(columns=df.columns)
+        return pd.DataFrame(columns=cols_salida)
 
-    return (g.drop(columns="_p")
-             .sort_values(["puntaje", "escuela"], ascending=[False, True])
-             .reset_index(drop=True))
+    g = g.copy()
+
+    # Tipo de empate segun cuantas carreras distintas hay en el grupo
+    if "escuela" in g.columns:
+        n_escuelas = grupos["escuela"].nunique()
+        etiquetas = {}
+        for valor, n in n_escuelas.items():
+            etiquetas[valor] = EMP_DIFERENTES if n > 1 else EMP_MISMA
+        g["Tipo de empate"] = g["_p"].map(etiquetas).fillna("")
+    else:
+        g["Tipo de empate"] = ""
+
+    ordenadas = [c for c in cols_salida if c in g.columns]
+    g = g[ordenadas]
+
+    criterio_orden = ["puntaje"]
+    ascendente = [False]
+    if "escuela" in g.columns:
+        criterio_orden.append("escuela")
+        ascendente.append(True)
+
+    return g.sort_values(criterio_orden, ascending=ascendente).reset_index(drop=True)
+
+
+def resumen_empates(tabla: pd.DataFrame) -> dict:
+    """
+    Resumen del reporte de empates, util para captions e informes.
+
+    Devuelve un diccionario con:
+      total, entre_carreras, misma_carrera, grupos, puntajes_distintos
+    """
+    vacio = {"total": 0, "entre_carreras": 0, "misma_carrera": 0,
+             "grupos": 0, "puntajes_distintos": 0}
+    if tabla is None or tabla.empty:
+        return vacio
+
+    total = int(len(tabla))
+    if "Tipo de empate" in tabla.columns:
+        entre = int((tabla["Tipo de empate"] == EMP_DIFERENTES).sum())
+        misma = int((tabla["Tipo de empate"] == EMP_MISMA).sum())
+    else:
+        entre, misma = 0, 0
+
+    p = pd.to_numeric(tabla["puntaje"], errors="coerce").round(
+        REGLAS["decimales_empate"])
+    distintos = int(p.nunique())
+
+    return {"total": total, "entre_carreras": entre, "misma_carrera": misma,
+            "grupos": distintos, "puntajes_distintos": distintos}
 
 
 # ============================================================ resumenes
@@ -328,8 +405,8 @@ def estadistica_general(df1=None, df2=None, df3=None) -> dict:
         except ValueError:
             pass
 
-    for a, b, clave in ((1, 2, "spearman_12"), (2, 3, "spearman_23")):
-        ca, cb = "p" + str(a), "p" + str(b)
+    for a, b_, clave in ((1, 2, "spearman_12"), (2, 3, "spearman_23")):
+        ca, cb = "p" + str(a), "p" + str(b_)
         if {ca, cb} <= set(panel.columns) and len(panel) >= 5:
             rho, pv = stats.spearmanr(panel[ca], panel[cb])
             if np.isfinite(rho):
